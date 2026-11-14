@@ -15,10 +15,13 @@ type Ingredient struct {
 	Unit     string   `json:"unit"`
 	Category string   `json:"category"`
 	UnitCost *float64 `json:"unitCost"`
+	// SectionID is where the ingredient sits in the household's store layout. It is
+	// read-only here; set it with PATCH /api/ingredients/{id}/section.
+	SectionID *string `json:"sectionId"`
 }
 
 func (s *server) listIngredients(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	rows, err := s.db.Query(`SELECT id,name,unit,category,unit_cost FROM ingredients WHERE household_id=? ORDER BY category, lower(name)`, u.HouseholdID)
+	rows, err := s.db.Query(`SELECT id,name,unit,category,unit_cost,section_id FROM ingredients WHERE household_id=? ORDER BY category, lower(name)`, u.HouseholdID)
 	if err != nil {
 		return nil, err
 	}
@@ -26,7 +29,7 @@ func (s *server) listIngredients(w http.ResponseWriter, r *http.Request, u *User
 	out := []Ingredient{}
 	for rows.Next() {
 		var i Ingredient
-		if err := rows.Scan(&i.ID, &i.Name, &i.Unit, &i.Category, &i.UnitCost); err != nil {
+		if err := rows.Scan(&i.ID, &i.Name, &i.Unit, &i.Category, &i.UnitCost, &i.SectionID); err != nil {
 			return nil, err
 		}
 		out = append(out, i)
@@ -58,6 +61,7 @@ func (s *server) createIngredient(w http.ResponseWriter, r *http.Request, u *Use
 	if err := cleanIngredient(&in); err != nil {
 		return nil, err
 	}
+	in.SectionID = nil // placed from the store editor, not here
 	id, err := s.db.InsertID(`INSERT INTO ingredients(household_id,name,unit,category,unit_cost) VALUES(?,?,?,?,?)`,
 		u.HouseholdID, in.Name, in.Unit, in.Category, in.UnitCost)
 	if err != nil {
@@ -94,6 +98,7 @@ func (s *server) updateIngredient(w http.ResponseWriter, r *http.Request, u *Use
 		return nil, errNotFound
 	}
 	in.ID = id
+	_ = s.db.QueryRow(`SELECT section_id FROM ingredients WHERE id=?`, id).Scan(&in.SectionID)
 	return in, nil
 }
 

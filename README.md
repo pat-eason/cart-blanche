@@ -61,6 +61,12 @@ pnpm dev:web    # UI on :5173, proxies /api to :8787
    progress. Built for phones.
 4. **Look back** – mark meals cooked/skipped, retire recipes ("never again"), re-use a past menu.
 
+**Store layout** – draw your grocery store on a grid (Store layout page): aisles, open sections like produce or
+the meat counter along a wall, entrances and checkouts. Each section can catch whole categories, and you can drag
+individual ingredients onto the exact aisle they live in. On the shopping list, pick the entrance you came in by and
+the list is ordered as a walk through the store: around the shelving rather than through it, ending at checkout. Don't like the
+route it picks? Open **Walking order** and drag the stops into your own order, separately for each entrance.
+
 **Suggestions** rank recipes by habits: favorites rise, things not planned in a while (or never) rise, things you
 planned recently sink, meals you skipped last time get a nudge, and "never again" recipes never appear. A variety
 penalty keeps picks from sharing the same tags.

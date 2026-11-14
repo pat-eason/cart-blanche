@@ -25,6 +25,9 @@ type GroceryItem struct {
 	Checked      bool     `json:"checked"`
 	CheckedBy    *string  `json:"checkedBy"`
 	Source       string   `json:"source"`
+	// SectionID is where this item is in the store: the item's own placement (extras),
+	// else its ingredient's. May name a section no longer in the layout.
+	SectionID *string `json:"sectionId"`
 }
 
 type Grocery struct {
@@ -48,8 +51,8 @@ func (s *server) menuOwned(hid, id string) error {
 func (s *server) loadGrocery(menuID string) (*Grocery, error) {
 	g := &Grocery{Items: []GroceryItem{}}
 	_ = s.db.QueryRow(`SELECT status FROM menus WHERE id=?`, menuID).Scan(&g.MenuStatus)
-	rows, err := s.db.Query(`SELECT g.id,g.menu_id,g.ingredient_id,g.name,g.quantity,g.unit,g.category,g.unit_cost,g.checked,u.name,g.source
-		FROM grocery_items g LEFT JOIN users u ON u.id=g.checked_by WHERE g.menu_id=? ORDER BY g.category, lower(g.name)`, menuID)
+	rows, err := s.db.Query(`SELECT g.id,g.menu_id,g.ingredient_id,g.name,g.quantity,g.unit,g.category,g.unit_cost,g.checked,u.name,g.source,COALESCE(g.section_id,i.section_id)
+		FROM grocery_items g LEFT JOIN users u ON u.id=g.checked_by LEFT JOIN ingredients i ON i.id=g.ingredient_id WHERE g.menu_id=? ORDER BY g.category, lower(g.name)`, menuID)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +60,7 @@ func (s *server) loadGrocery(menuID string) (*Grocery, error) {
 	for rows.Next() {
 		var it GroceryItem
 		var ch int
-		if err := rows.Scan(&it.ID, &it.MenuID, &it.IngredientID, &it.Name, &it.Quantity, &it.Unit, &it.Category, &it.UnitCost, &ch, &it.CheckedBy, &it.Source); err != nil {
+		if err := rows.Scan(&it.ID, &it.MenuID, &it.IngredientID, &it.Name, &it.Quantity, &it.Unit, &it.Category, &it.UnitCost, &ch, &it.CheckedBy, &it.Source, &it.SectionID); err != nil {
 			return nil, err
 		}
 		it.Checked = ch == 1
@@ -205,13 +208,18 @@ func (s *server) addGroceryItem(w http.ResponseWriter, r *http.Request, u *User)
 		return nil, err
 	}
 	var in struct {
-		Name     string   `json:"name"`
-		Quantity float64  `json:"quantity"`
-		Unit     string   `json:"unit"`
-		Category string   `json:"category"`
-		UnitCost *float64 `json:"unitCost"`
+		Name      string   `json:"name"`
+		Quantity  float64  `json:"quantity"`
+		Unit      string   `json:"unit"`
+		Category  string   `json:"category"`
+		UnitCost  *float64 `json:"unitCost"`
+		SectionID *string  `json:"sectionId"`
 	}
 	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	sec, err := sectionArg(in.SectionID)
+	if err != nil {
 		return nil, err
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -224,8 +232,8 @@ func (s *server) addGroceryItem(w http.ResponseWriter, r *http.Request, u *User)
 	if strings.TrimSpace(in.Category) == "" {
 		in.Category = "Household"
 	}
-	if _, err := s.db.Exec(`INSERT INTO grocery_items(menu_id,name,quantity,unit,category,unit_cost,source) VALUES(?,?,?,?,?,?,'extra')`,
-		id, in.Name, in.Quantity, strings.TrimSpace(in.Unit), strings.TrimSpace(in.Category), in.UnitCost); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO grocery_items(menu_id,name,quantity,unit,category,unit_cost,section_id,source) VALUES(?,?,?,?,?,?,?,'extra')`,
+		id, in.Name, in.Quantity, strings.TrimSpace(in.Unit), strings.TrimSpace(in.Category), in.UnitCost, sec); err != nil {
 		return nil, err
 	}
 	return s.loadGrocery(id)
@@ -254,6 +262,9 @@ func (s *server) updateGroceryItem(w http.ResponseWriter, r *http.Request, u *Us
 		ClearCost bool     `json:"clearCost"`
 		Category  *string  `json:"category"`
 		Unit      *string  `json:"unit"`
+		// SectionID moves the item in the store; "" unplaces it. For a menu item this
+		// re-places the ingredient, so the next list (and recipe) finds it there too.
+		SectionID *string `json:"sectionId"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -281,6 +292,20 @@ func (s *server) updateGroceryItem(w http.ResponseWriter, r *http.Request, u *Us
 	}
 	if in.Unit != nil {
 		s.db.Exec(`UPDATE grocery_items SET unit=? WHERE id=?`, *in.Unit, id)
+	}
+	if in.SectionID != nil {
+		sec, err := sectionArg(in.SectionID)
+		if err != nil {
+			return nil, err
+		}
+		var iid *string
+		_ = s.db.QueryRow(`SELECT ingredient_id FROM grocery_items WHERE id=?`, id).Scan(&iid)
+		if iid != nil {
+			s.db.Exec(`UPDATE ingredients SET section_id=? WHERE id=? AND household_id=?`, sec, *iid, u.HouseholdID)
+			s.db.Exec(`UPDATE grocery_items SET section_id=NULL WHERE ingredient_id=?`, *iid)
+		} else {
+			s.db.Exec(`UPDATE grocery_items SET section_id=? WHERE id=?`, sec, id)
+		}
 	}
 	return s.loadGrocery(mid)
 }

@@ -108,6 +108,15 @@ CREATE TABLE IF NOT EXISTS household_config (
   PRIMARY KEY (household_id, key)
 );
 ALTER TABLE recipe_ingredients ADD COLUMN IF NOT EXISTS unit TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS store_layouts (
+  household_id UUID PRIMARY KEY REFERENCES households(id) ON DELETE CASCADE,
+  layout JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL
+);
+-- section ids point into the household's store_layouts.layout; an id no longer in the layout reads as unplaced
+ALTER TABLE ingredients ADD COLUMN IF NOT EXISTS section_id TEXT;
+ALTER TABLE grocery_items ADD COLUMN IF NOT EXISTS section_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_menu_meals_menu ON menu_meals(menu_id);
 CREATE INDEX IF NOT EXISTS idx_grocery_menu ON grocery_items(menu_id);
 CREATE INDEX IF NOT EXISTS idx_recipes_household ON recipes(household_id);

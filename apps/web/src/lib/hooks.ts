@@ -8,6 +8,7 @@ import { weekStartOf } from "./util"
 export const useRecipes = () => useQuery({ queryKey: ["recipes"], queryFn: api.recipes })
 export const useIngredients = () => useQuery({ queryKey: ["ingredients"], queryFn: api.ingredients })
 export const useMenus = () => useQuery({ queryKey: ["menus"], queryFn: api.menus })
+export const useStore = () => useQuery({ queryKey: ["store"], queryFn: api.store, staleTime: 30_000 })
 export const useHousehold = () => useQuery({ queryKey: ["household"], queryFn: api.household })
 
 /** Household config; keeps the in-memory shopping day in sync with the server. */

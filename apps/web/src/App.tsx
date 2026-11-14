@@ -18,6 +18,7 @@ import Trends from "./pages/Trends"
 import HouseholdPage from "./pages/Household"
 import More from "./pages/More"
 import SettingsPage from "./pages/Settings"
+import StorePage from "./pages/Store"
 
 export default function App() {
   const { user, loading } = useAuth()
@@ -47,6 +48,7 @@ export default function App() {
             <Route path="/recipes/new" element={<RecipeEdit />} />
             <Route path="/recipes/:id" element={<RecipeEdit />} />
             <Route path="/ingredients" element={<Ingredients />} />
+            <Route path="/store" element={<StorePage />} />
             <Route path="/history" element={<History />} />
             <Route path="/trends" element={<Trends />} />
             <Route path="/household" element={<HouseholdPage />} />

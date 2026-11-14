@@ -202,6 +202,11 @@ func (s *server) routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/ingredients", s.authed(s.createIngredient))
 	m.HandleFunc("PUT /api/ingredients/{id}", s.authed(s.updateIngredient))
 	m.HandleFunc("DELETE /api/ingredients/{id}", s.authed(s.deleteIngredient))
+	m.HandleFunc("PATCH /api/ingredients/{id}/section", s.authed(s.setIngredientSection))
+
+	// store layout
+	m.HandleFunc("GET /api/store", s.authed(s.getStore))
+	m.HandleFunc("PUT /api/store", s.authed(s.putStore))
 
 	// recipes
 	m.HandleFunc("GET /api/recipes", s.authed(s.listRecipes))

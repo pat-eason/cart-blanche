@@ -17,6 +17,7 @@ const GROUPS = [
   { title: "Management", items: [
     { to: "/recipes", label: "Recipes", icon: "book" },
     { to: "/ingredients", label: "Ingredients", icon: "leaf" },
+    { to: "/store", label: "Store layout", icon: "map" },
     { to: "/history", label: "History", icon: "history" },
     { to: "/trends", label: "Trends", icon: "chart" },
   ] },
@@ -72,7 +73,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <nav className="tabbar" aria-label="Main">
         {TABS.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end}
-            className={({ isActive }) => (isActive || (n.to === "/more" && ["/recipes", "/history", "/trends", "/ingredients", "/household", "/settings"].some((p) => pathname.startsWith(p))) ? "active" : "")}>
+            className={({ isActive }) => (isActive || (n.to === "/more" && ["/recipes", "/history", "/trends", "/ingredients", "/store", "/household", "/settings"].some((p) => pathname.startsWith(p))) ? "active" : "")}>
             {({ isActive }) => (
               <>
                 {isActive && <motion.i layoutId="tabpill" className="pill" transition={{ type: "spring", stiffness: 400, damping: 32 }} />}

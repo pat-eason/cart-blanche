@@ -1,7 +1,7 @@
 export interface User { id: string; email: string; name: string; householdId: string }
 export interface Member { id: string; name: string; email: string }
 export interface Household { id: string; name: string; inviteCode: string; members: Member[] }
-export interface Ingredient { id: string; name: string; unit: string; category: string; unitCost: number | null }
+export interface Ingredient { id: string; name: string; unit: string; category: string; unitCost: number | null; sectionId?: string | null }
 export interface RecipeIngredient {
   ingredientId: string; name: string; unit: string; category: string
   unitCost: number | null; quantity: number; note: string
@@ -28,7 +28,7 @@ export interface Menu {
 export interface GroceryItem {
   id: string; menuId: string; ingredientId: string | null; name: string; quantity: number
   unit: string; category: string; unitCost: number | null; checked: boolean
-  checkedBy: string | null; source: "menu" | "extra"
+  checkedBy: string | null; source: "menu" | "extra"; sectionId: string | null
 }
 export interface Grocery {
   items: GroceryItem[]; total: number; remaining: number; checked: number; count: number; menuStatus: string
@@ -76,6 +76,18 @@ const patch = <T,>(p: string, b: unknown) => req<T>("PATCH", p, b)
 const put = <T,>(p: string, b: unknown) => req<T>("PUT", p, b)
 const del = <T,>(p: string) => req<T>("DELETE", p)
 
+/** A block on the store floorplan, in grid cells. Aisles are shelving walked end to end; areas are open floor. */
+export interface StoreSection {
+  id: string; name: string; kind: "aisle" | "area"; x: number; y: number; w: number; h: number; categories: string[]
+}
+export interface StoreDoor { id: string; name: string; kind: "entrance" | "checkout"; x: number; y: number }
+export interface StoreLayout {
+  width: number; height: number; sections: StoreSection[]; doors: StoreDoor[]
+  /** Hand-set walking order (section ids) per entrance id; entrances without one use the computed route. */
+  routes?: Record<string, string[]>
+  updatedAt?: string | null
+}
+
 /** Household settings; values are strings on the wire. */
 export interface HouseholdConfig { shopping_day: string }
 
@@ -97,6 +109,10 @@ export const api = {
   createIngredient: (i: Omit<Ingredient, "id">) => post<Ingredient>("/ingredients", i),
   updateIngredient: (i: Ingredient) => put<Ingredient>(`/ingredients/${i.id}`, i),
   deleteIngredient: (id: string) => del<void>(`/ingredients/${id}`),
+  setIngredientSection: (id: string, sectionId: string | null) => patch<{ id: string; sectionId: string | null }>(`/ingredients/${id}/section`, { sectionId }),
+
+  store: () => get<StoreLayout>("/store"),
+  saveStore: (l: StoreLayout) => put<StoreLayout>("/store", l),
 
   recipes: () => get<Recipe[]>("/recipes"),
   recipe: (id: string) => get<Recipe>(`/recipes/${id}`),
@@ -119,9 +135,9 @@ export const api = {
 
   grocery: (menuId: string) => get<Grocery>(`/menus/${menuId}/grocery`),
   generateGrocery: (menuId: string) => post<Grocery>(`/menus/${menuId}/grocery/generate`),
-  addItem: (menuId: string, b: { name: string; quantity?: number; unit?: string; category?: string; unitCost?: number | null }) =>
+  addItem: (menuId: string, b: { name: string; quantity?: number; unit?: string; category?: string; unitCost?: number | null; sectionId?: string }) =>
     post<Grocery>(`/menus/${menuId}/grocery/items`, b),
-  updateItem: (id: string, b: { checked?: boolean; name?: string; quantity?: number; unitCost?: number; clearCost?: boolean; category?: string }) =>
+  updateItem: (id: string, b: { checked?: boolean; name?: string; quantity?: number; unitCost?: number; clearCost?: boolean; category?: string; sectionId?: string }) =>
     patch<Grocery>(`/grocery-items/${id}`, b),
   deleteItem: (id: string) => del<Grocery>(`/grocery-items/${id}`),
 
