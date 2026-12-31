@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/mail"
-	"strconv"
 	"strings"
 	"time"
 
@@ -87,17 +86,15 @@ type credentials struct {
 
 // checkRegistrationCode enforces invite-only mode with per-IP lockout and a global failure ceiling.
 func (s *server) checkRegistrationCode(w http.ResponseWriter, r *http.Request, given string) bool {
-	ip := clientIP(r, s.proxyHops)
-	if ok, wait := s.codeGuard.allowed(ip); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		writeErr(w, apiErr{http.StatusTooManyRequests, "too many attempts, try again later"})
+	ip := s.ipKey(r)
+	if s.limited(w, r, s.codeGuard, ip, "registration code") {
 		return false
 	}
 	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(given)), []byte(s.regCode)) != 1 {
-		s.codeGuard.fail(ip)
 		writeErr(w, apiErr{http.StatusForbidden, "that registration code isn't valid"})
 		return false
 	}
+	s.codeGuard.refund(ip) // only wrong codes count
 	return true
 }
 
@@ -126,6 +123,11 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Name == "" {
 		in.Name = strings.Split(in.Email, "@")[0]
+	}
+	// Every well-formed attempt counts, successful or not: this caps mass sign-ups as well as probing for
+	// registered emails and household invite codes.
+	if s.limited(w, r, s.registerGuard, s.ipKey(r), "registration") {
+		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	if err != nil {
@@ -185,6 +187,11 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// IP first, so an IP that is already blocked can't use up an account's allowance.
+	ip, acct := s.ipKey(r), accountKey(in.Email)
+	if s.limited(w, r, s.loginIPGuard, ip, "login (ip)") || s.limited(w, r, s.loginAcctGuard, acct, "login (account)") {
+		return
+	}
 	u := User{}
 	var hash string
 	err := s.db.QueryRow(`SELECT id,email,name,household_id,password_hash FROM users WHERE lower(email)=lower(?)`,
@@ -193,6 +200,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, apiErr{http.StatusUnauthorized, "email or password is incorrect"})
 		return
 	}
+	s.loginIPGuard.refund(ip) // only failed logins count
+	s.loginAcctGuard.refund(acct)
 	if err := s.startSession(w, u.ID); err != nil {
 		writeErr(w, err)
 		return

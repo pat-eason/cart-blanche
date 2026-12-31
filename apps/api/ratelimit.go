@@ -1,73 +1,128 @@
 package main
 
 import (
+	"log"
+	"math"
 	"net"
 	"net/http"
+	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// guard limits failed registration-code attempts. Each client IP gets maxPerIP failures per window before
-// it is locked out for the rest of the window, and a global ceiling covers distributed guessing.
+// guard limits attempts per key (a client IP, an account) in fixed windows, with an optional global
+// ceiling across all keys. State is in memory: it resets on restart and isn't shared between API instances.
 type guard struct {
 	mu        sync.Mutex
 	window    time.Duration
-	maxPerIP  int
-	maxGlobal int
-	ips       map[string]*bucket
+	maxPerKey int
+	maxGlobal int // 0 = no global ceiling
+	keys      map[string]*bucket
 	global    bucket
+	nextSweep time.Time
 }
 
 type bucket struct {
-	fails int
+	count int
 	reset time.Time
 }
 
-func newGuard(window time.Duration, maxPerIP, maxGlobal int) *guard {
-	return &guard{window: window, maxPerIP: maxPerIP, maxGlobal: maxGlobal, ips: map[string]*bucket{}}
+func newGuard(window time.Duration, maxPerKey, maxGlobal int) *guard {
+	return &guard{window: window, maxPerKey: maxPerKey, maxGlobal: maxGlobal, keys: map[string]*bucket{}}
 }
 
-// allowed reports whether ip may try a code now; if not, how long until it can.
-func (g *guard) allowed(ip string) (bool, time.Duration) {
+// take counts an attempt against key, or reports how long until one is allowed. Checking and counting
+// happen in one step so parallel requests can't all slip in under the limit. Refused attempts aren't
+// counted, so hammering doesn't extend a lockout.
+func (g *guard) take(key string) (ok bool, wait time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := time.Now()
 	g.sweep(now)
-	if g.global.fails >= g.maxGlobal && now.Before(g.global.reset) {
-		return false, g.global.reset.Sub(now)
-	}
-	if b := g.ips[ip]; b != nil && b.fails >= g.maxPerIP && now.Before(b.reset) {
-		return false, b.reset.Sub(now)
-	}
-	return true, 0
-}
-
-func (g *guard) fail(ip string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	now := time.Now()
-	b := g.ips[ip]
-	if b == nil || !now.Before(b.reset) {
-		b = &bucket{reset: now.Add(g.window)}
-		g.ips[ip] = b
-	}
-	b.fails++
 	if !now.Before(g.global.reset) {
 		g.global = bucket{reset: now.Add(g.window)}
 	}
-	g.global.fails++
+	if g.maxGlobal > 0 && g.global.count >= g.maxGlobal {
+		return false, g.global.reset.Sub(now)
+	}
+	b := g.keys[key]
+	if b == nil || !now.Before(b.reset) {
+		b = &bucket{reset: now.Add(g.window)}
+		g.keys[key] = b
+	}
+	if b.count >= g.maxPerKey {
+		return false, b.reset.Sub(now)
+	}
+	b.count++
+	g.global.count++
+	return true, 0
 }
 
+// refund gives back one attempt, for guards that only limit failures. It doesn't clear earlier failures,
+// so an attacker can't reset their count by signing in to an account of their own.
+func (g *guard) refund(key string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if b := g.keys[key]; b != nil && b.count > 0 {
+		b.count--
+	}
+	if g.global.count > 0 {
+		g.global.count--
+	}
+}
+
+// sweep drops expired keys, at most once a minute.
 func (g *guard) sweep(now time.Time) {
-	if len(g.ips) < 1024 {
+	if now.Before(g.nextSweep) {
 		return
 	}
-	for k, b := range g.ips {
+	g.nextSweep = now.Add(time.Minute)
+	for k, b := range g.keys {
 		if !now.Before(b.reset) {
-			delete(g.ips, k)
+			delete(g.keys, k)
 		}
 	}
+}
+
+// limited counts an attempt against g and, if it is over the limit, writes a 429 and returns true.
+func (s *server) limited(w http.ResponseWriter, r *http.Request, g *guard, key, what string) bool {
+	ok, wait := g.take(key)
+	if ok {
+		return false
+	}
+	log.Printf("rate limited: %s from %s", what, clientIP(r, s.proxyHops))
+	secs := int(math.Ceil(wait.Seconds()))
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	in := "1 minute"
+	if mins := (secs + 59) / 60; mins > 1 {
+		in = strconv.Itoa(mins) + " minutes"
+	}
+	writeErr(w, apiErr{http.StatusTooManyRequests, "too many attempts, try again in " + in})
+	return true
+}
+
+// ipKey is the rate-limit key for the caller. IPv6 clients are grouped by /64, since one client usually
+// controls a whole /64 and could otherwise use a new address for every attempt.
+func (s *server) ipKey(r *http.Request) string {
+	ip := clientIP(r, s.proxyHops)
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap().WithZone("")
+	if a.Is6() {
+		if p, err := a.Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return a.String()
+}
+
+// accountKey is the rate-limit key for an email. Hashed so oversized input can't bloat the map.
+func accountKey(email string) string {
+	return hashToken(strings.ToLower(strings.TrimSpace(email)))
 }
 
 // clientIP returns the caller's address. hops is the number of trusted reverse proxies in front of

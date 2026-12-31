@@ -130,6 +130,18 @@ cd /opt/cart-blanche && COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml 
   docker compose exec -T db pg_dump -U cartblanche cartblanche | gzip > cartblanche-$(date +%F).sql.gz
 ```
 
+**Rate limits** — over the limit, the API answers 429 with `Retry-After`:
+
+| What | Limit |
+|---|---|
+| Failed logins per IP | 10 per 15 minutes |
+| Failed logins per email, from any IP | 50 per hour |
+| Registration attempts per IP (successful or not) | 10 per hour, 100 per hour overall |
+| Wrong registration codes per IP (`invite` mode) | 5 per 15 minutes, 50 overall |
+
+IPv6 clients are counted per /64. Counters live in the API's memory, so they reset on restart. They depend on
+`TRUSTED_PROXY_HOPS` matching the real number of proxies. The limits are set in `newGuards` in `apps/api/main.go`.
+
 Sessions are HttpOnly cookies stored server-side; passwords are bcrypt-hashed. Because every app on the droplet
 shares one origin, keep the cookie path and name app-specific (they are).
 

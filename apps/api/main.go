@@ -22,8 +22,26 @@ type server struct {
 	regMode      string // open | invite | closed
 	regCode      string
 	proxyHops    int
-	codeGuard    *guard
 	config       *configService
+	guards
+}
+
+// guards are the rate limits on the unauthenticated auth endpoints.
+type guards struct {
+	codeGuard      *guard // wrong site-wide registration codes, per IP
+	registerGuard  *guard // registration attempts, per IP
+	loginIPGuard   *guard // failed logins, per IP
+	loginAcctGuard *guard // failed logins, per email, from any IP
+}
+
+func newGuards() guards {
+	return guards{
+		codeGuard:     newGuard(15*time.Minute, 5, 50),
+		registerGuard: newGuard(time.Hour, 10, 100),
+		loginIPGuard:  newGuard(15*time.Minute, 10, 0),
+		// Above what one IP can use in an hour (4 x 10), so a single client can't lock someone else out.
+		loginAcctGuard: newGuard(time.Hour, 50, 0),
+	}
 }
 
 type ctxKey int
@@ -47,7 +65,7 @@ func main() {
 	s.regMode = strings.ToLower(strings.TrimSpace(env("REGISTRATION_MODE", "open")))
 	s.regCode = strings.TrimSpace(os.Getenv("REGISTRATION_INVITE_CODE"))
 	s.proxyHops, _ = strconv.Atoi(env("TRUSTED_PROXY_HOPS", "0"))
-	s.codeGuard = newGuard(15*time.Minute, 5, 50)
+	s.guards = newGuards()
 	switch s.regMode {
 	case "open", "closed":
 	case "invite":
